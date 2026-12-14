@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { accountView, HOUR, summarize } from "../public/model.js";
-import { createAntigravityCollector, parseCommandLine, toReading } from "../src/antigravity.js";
+import { createAntigravityCollector, parseCliUsage, parseCommandLine, readAntigravityEmail, toReading } from "../src/antigravity.js";
 import { accountForIdentity, readAccounts, readReadings, readSeen, recordReading, updateAccount } from "../src/store.js";
 
 const NOW = Date.UTC(2026, 9, 28, 12, 0);
@@ -207,4 +207,45 @@ test("the collector says when Antigravity is not running", async () => {
   const collector = createAntigravityCollector({ now: () => NOW, discover: async () => [], onReading: () => {} });
   await collector.poll();
   assert.equal(collector.status.state, "not-running");
+});
+
+test("parseCliUsage maps agy usage --json output into a reading", () => {
+  const cli = {
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.99, reset_time: iso(NOW + 100 * HOUR) },
+              { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.68, reset_time: iso(NOW + 2 * HOUR) },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { id: "3p-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.5, reset_time: iso(NOW + 3 * HOUR) },
+              { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const r = toReading(parseCliUsage(cli, "user@example.com"), NOW);
+  assert.equal(r.email, "user@example.com");
+  assert.deepEqual(r.session, { usedPct: 32, resetsAt: NOW + 2 * HOUR });
+  assert.deepEqual(r.weekly, { usedPct: 1, resetsAt: NOW + 100 * HOUR });
+  assert.equal(r.thirdParty, null);
+  assert.equal(r.models.claude.weekly.remainingPct, 50);
+});
+
+test("readAntigravityEmail reads agy.onboarding.lastLoginUsername", () => {
+  const dir = tempDir();
+  const file = join(dir, "app_storage.json");
+  writeFileSync(file, JSON.stringify({ "agy.onboarding.lastLoginUsername": "Me@Example.com" }));
+  assert.equal(readAntigravityEmail(file), "me@example.com");
+  assert.equal(readAntigravityEmail(join(dir, "missing.json")), null);
 });

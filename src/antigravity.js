@@ -4,13 +4,17 @@
 // so the listening ports are looked up from the OS. This is not a public API, so every step fails soft.
 // The CSRF token is only held in memory; it is never logged or written to disk.
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const STATUS_PATH = "/exa.language_server_pb.LanguageServerService/GetUserStatus";
 const QUOTA_SUMMARY_PATH = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
 const STATUS_BODY = JSON.stringify({ metadata: { ideName: "antigravity", extensionName: "antigravity", locale: "en" } });
 const REQUEST_TIMEOUT_MS = 4000;
+const CLI_TIMEOUT_MS = 25_000;
 const SESSION_MS = 5 * 60 * 60 * 1000;
 // A reset further away than one session plus this slack is a weekly lockout, not a 5-hour window.
 const SESSION_SLACK_MS = 15 * 60 * 1000;
@@ -28,9 +32,9 @@ export function parseCommandLine(commandLine) {
   return { csrfToken, port: Number.isInteger(port) && port > 0 ? port : null };
 }
 
-function run(file, args) {
+function run(file, args, timeout = 15_000) {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { windowsHide: true, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) =>
+    execFile(file, args, { windowsHide: true, timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) =>
       err ? reject(err) : resolve(stdout));
   });
 }
@@ -63,15 +67,78 @@ async function listProcesses() {
   }));
 }
 
+function appStoragePath() {
+  if (process.platform === "win32") return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Antigravity", "app_storage.json");
+  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "Antigravity", "app_storage.json");
+  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Antigravity", "app_storage.json");
+}
+
+/** Reads the currently signed-in Antigravity email from Antigravity's local app_storage.json. */
+export function readAntigravityEmail(file = appStoragePath()) {
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    const email = data?.["agy.onboarding.lastLoginUsername"];
+    return typeof email === "string" && email.includes("@") ? email.trim().toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Maps `agy usage --json` output into the GetUserStatus + quotaSummary shape `toReading` expects. */
+export function parseCliUsage(raw, email) {
+  if (!email) return null;
+  const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+  const groups = parsed?.command?.data?.groups;
+  if (!Array.isArray(groups)) throw new Error("agy usage returned no quota groups");
+  return {
+    userStatus: { email },
+    quotaSummary: {
+      groups: groups.map((g) => ({
+        displayName: g.name,
+        buckets: (g.buckets ?? []).map((b) => ({
+          bucketId: b.id,
+          displayName: b.name,
+          window: b.window,
+          remainingFraction: b.remaining_fraction,
+          resetTime: b.reset_time,
+        })),
+      })),
+    },
+  };
+}
+
+async function fetchCliUserStatus() {
+  const email = readAntigravityEmail();
+  if (!email) throw new Error("No signed-in Antigravity email found");
+  const args = ["usage", "--json"];
+  let out;
+  try {
+    out = await run("agy", args, CLI_TIMEOUT_MS);
+  } catch (err) {
+    if (err?.code === "ENOENT" && process.platform === "win32" && process.env.LOCALAPPDATA) {
+      out = await run(join(process.env.LOCALAPPDATA, "agy", "bin", "agy.exe"), args, CLI_TIMEOUT_MS);
+    } else {
+      throw err;
+    }
+  }
+  return parseCliUsage(out, email);
+}
+
 /** Finds running Antigravity language servers. Returns [] when Antigravity is not running. */
 export async function findLanguageServers() {
   const servers = [];
+  let hasAntigravity2 = false;
   for (const proc of await listProcesses()) {
     const parsed = parseCommandLine(proc.commandLine);
-    if (!parsed) continue;
-    const ports = [...new Set([parsed.port, ...(proc.ports ?? [])].filter((p) => Number.isInteger(p) && p > 0))];
-    if (ports.length) servers.push({ pid: proc.pid, csrfToken: parsed.csrfToken, ports });
+    if (parsed) {
+      const ports = [...new Set([parsed.port, ...(proc.ports ?? [])].filter((p) => Number.isInteger(p) && p > 0))];
+      if (ports.length) servers.push({ pid: proc.pid, csrfToken: parsed.csrfToken, ports });
+    } else if (proc.commandLine && /antigravity/i.test(proc.commandLine)) {
+      hasAntigravity2 = true;
+    }
   }
+  // Antigravity 2.x passes the bridge token on stdin instead of --csrf_token; query via `agy usage --json`.
+  if (!servers.length && hasAntigravity2) servers.push({ cli: true });
   return servers;
 }
 
@@ -115,6 +182,7 @@ function post(lib, port, path, body, csrfToken) {
  * tried over HTTPS and then plain HTTP. The endpoint that answers is remembered on `server` and tried first.
  */
 export async function fetchUserStatus(server) {
+  if (server.cli) return fetchCliUserStatus();
   const candidates = server.ports.flatMap((port) => [{ scheme: "https", port }, { scheme: "http", port }]);
   if (server.endpoint) candidates.unshift(server.endpoint);
   let firstError = null;
@@ -290,34 +358,41 @@ export function toReading(status, now) {
 export function createAntigravityCollector({ onReading, intervalMs = 60_000, discover = findLanguageServers, fetchStatus = fetchUserStatus, now = Date.now }) {
   let servers = [];
   let timer = null;
+  let inFlight = null;
   const status = { state: "starting", checkedAt: null, error: null };
 
-  async function poll() {
-    try {
-      if (!servers.length) servers = await discover();
-      if (!servers.length) {
-        Object.assign(status, { state: "not-running", checkedAt: now(), error: null });
-        return;
+  function poll() {
+    if (inFlight) return inFlight;
+    inFlight = (async () => {
+      try {
+        if (!servers.length) servers = await discover();
+        if (!servers.length) {
+          Object.assign(status, { state: "not-running", checkedAt: now(), error: null });
+          return;
+        }
+        const results = await Promise.allSettled(servers.map((s) => fetchStatus(s)));
+        const readings = results.filter((r) => r.status === "fulfilled").map((r) => toReading(r.value, now())).filter(Boolean);
+        if (results.some((r) => r.status === "rejected")) servers = [];
+        const seen = new Set();
+        for (const reading of readings) {
+          if (seen.has(reading.email)) continue;
+          seen.add(reading.email);
+          onReading(reading);
+        }
+        const failure = results.find((r) => r.status === "rejected");
+        Object.assign(status, {
+          state: readings.length ? "ok" : "error",
+          checkedAt: now(),
+          error: readings.length ? null : failure?.reason?.message ?? "No account in response",
+        });
+      } catch (err) {
+        servers = [];
+        Object.assign(status, { state: "error", checkedAt: now(), error: err.message });
+      } finally {
+        inFlight = null;
       }
-      const results = await Promise.allSettled(servers.map((s) => fetchStatus(s)));
-      const readings = results.filter((r) => r.status === "fulfilled").map((r) => toReading(r.value, now())).filter(Boolean);
-      if (results.some((r) => r.status === "rejected")) servers = [];
-      const seen = new Set();
-      for (const reading of readings) {
-        if (seen.has(reading.email)) continue;
-        seen.add(reading.email);
-        onReading(reading);
-      }
-      const failure = results.find((r) => r.status === "rejected");
-      Object.assign(status, {
-        state: readings.length ? "ok" : "error",
-        checkedAt: now(),
-        error: readings.length ? null : failure?.reason?.message ?? "No account in response",
-      });
-    } catch (err) {
-      servers = [];
-      Object.assign(status, { state: "error", checkedAt: now(), error: err.message });
-    }
+    })();
+    return inFlight;
   }
 
   return {

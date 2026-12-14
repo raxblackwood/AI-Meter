@@ -72,7 +72,7 @@ export function createMeter({ url, userData, onOpen, menuItems }) {
     }
     place();
     win.showInactive();
-    win.setAlwaysOnTop(true, "floating");
+    win.setAlwaysOnTop(true, "screen-saver");
     // Click-through with pointer forwarding has to be set on the shown window; set before showing,
     // Windows drops the forwarding and the meter stops reacting to the mouse.
     win.setIgnoreMouseEvents(true, { forward: true });
@@ -117,7 +117,7 @@ export function createMeter({ url, userData, onOpen, menuItems }) {
       title: "AI Meter",
       webPreferences: { preload: join(HERE, "meter-preload.cjs"), contextIsolation: true, sandbox: true },
     });
-    win.setAlwaysOnTop(true, "floating");
+    win.setAlwaysOnTop(true, "screen-saver");
     win.setIgnoreMouseEvents(true, { forward: true });
     place();
     win.loadURL(url);
@@ -125,7 +125,7 @@ export function createMeter({ url, userData, onOpen, menuItems }) {
       if (isVisible()) {
         place();
         win.showInactive();
-        win.setAlwaysOnTop(true, "floating");
+        win.setAlwaysOnTop(true, "screen-saver");
         win.setIgnoreMouseEvents(true, { forward: true });
       }
     });

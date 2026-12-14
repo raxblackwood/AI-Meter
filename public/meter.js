@@ -111,7 +111,7 @@ let press = null;
 let suppressClick = false;
 
 $("pill").addEventListener("pointerdown", (event) => {
-  if (event.button !== 0 || event.target.closest(".close")) return;
+  if (event.button !== 0) return;
   // A drag that ended away from a ring fires no click, so the flag starts fresh with each press.
   suppressClick = false;
   press = { y: event.screenY, dragging: false };
@@ -144,11 +144,6 @@ $("rings").addEventListener("click", (event) => {
     return;
   }
   if (event.target.closest(".ring")) bridge.open();
-});
-$("close").addEventListener("click", () => {
-  // The meter comes back click-through when it is shown again.
-  interactive = false;
-  bridge.hide();
 });
 document.addEventListener("contextmenu", (event) => {
   event.preventDefault();
