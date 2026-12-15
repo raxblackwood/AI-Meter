@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHub } from "./src/hub.js";
+import { listActiveSessions } from "./src/sessions.js";
 import { createAccount, PROVIDERS, readAccounts, readReadings, readSeen, updateAccount } from "./src/store.js";
 import { packZip } from "./src/zip.js";
 
@@ -110,6 +111,9 @@ async function handleApi(req, res, url, hub, meter) {
     if (typeof body.visible !== "boolean") throw new HttpError(400, "visible must be true or false");
     meter.setVisible(body.visible);
     return sendJson(res, 200, { visible: meter.isVisible() });
+  }
+  if (req.method === "GET" && url.pathname === "/api/sessions") {
+    return sendJson(res, 200, listActiveSessions());
   }
   if (req.method === "GET" && url.pathname === "/api/extension/download") {
     const zip = packZip(EXTENSION_DIR);

@@ -441,6 +441,7 @@ function rowHead(v, now) {
         <button type="button" role="menuitem" data-action="update-usage" data-id="${esc(a.id)}">Update usage & plan</button>
         <button type="button" role="menuitem" data-action="rename" data-id="${esc(a.id)}">Rename</button>
         ${appSignIn ? `<button type="button" role="menuitem" data-action="sign-in" data-id="${esc(a.id)}">Sign in again</button>` : ""}
+        <div class="menu-sep" role="separator"></div>
         <button type="button" role="menuitem" class="menu-danger" data-action="remove" data-id="${esc(a.id)}">Remove</button>
       </div>` : "";
   return `<div class="row-head">
@@ -555,6 +556,23 @@ function renderBoard(views, now, spanStart, spanEnd) {
   $("board").innerHTML = `<div class="axis-spacer"></div><div class="axis">${labels}${nowLine}</div>${rows}${empty}`;
   // Redrawing replaces the elements, so put keyboard focus back on the same control.
   if (focusKey) document.querySelector(focusKey)?.focus();
+  positionMenu();
+}
+
+/** Places the open row menu in viewport coordinates, flipping upward when near the bottom edge. */
+function positionMenu() {
+  if (!openMenuId) return;
+  const menu = document.querySelector(".menu");
+  const trigger = document.querySelector(`[data-menu="${CSS.escape(openMenuId)}"]`);
+  if (!menu || !trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  const left = Math.max(8, Math.min(rect.right - mw, window.innerWidth - mw - 8));
+  const fitsBelow = rect.bottom + 6 + mh <= window.innerHeight - 8;
+  const top = fitsBelow ? rect.bottom + 6 : Math.max(8, rect.top - 6 - mh);
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
 }
 
 /** A selector that finds the same control after a redraw, or null if it is not one of the board's. */
@@ -752,6 +770,13 @@ document.addEventListener("click", async (event) => {
     render();
   }
 });
+
+window.addEventListener("resize", () => positionMenu());
+document.addEventListener("scroll", () => {
+  if (!openMenuId) return;
+  openMenuId = null;
+  render();
+}, true);
 
 document.addEventListener("keydown", (event) => {
   const input = event.target.closest?.("[data-rename]");

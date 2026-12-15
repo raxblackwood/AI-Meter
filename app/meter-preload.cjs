@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld("aiMeter", {
   setInteractive: (on) => ipcRenderer.send("meter:interactive", Boolean(on)),
   setHeight: (px) => ipcRenderer.send("meter:height", Number(px)),
   open: () => ipcRenderer.send("meter:open"),
+  openSession: (item) => ipcRenderer.send("meter:open-session", item),
   menu: () => ipcRenderer.send("meter:menu"),
   hide: () => ipcRenderer.send("meter:hide"),
   dragStart: () => ipcRenderer.send("meter:drag-start"),

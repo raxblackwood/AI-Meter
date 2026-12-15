@@ -1,7 +1,8 @@
 // The floating meter: a slim always-on-top pill on the right edge of the screen, two rings per account.
 // It replaces tray icons. The window is wider than the pill so the hover card fits; the transparent part
 // lets clicks through to whatever is underneath.
-import { BrowserWindow, ipcMain, Menu, screen } from "electron";
+import { BrowserWindow, ipcMain, Menu, screen, shell } from "electron";
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,6 +142,16 @@ export function createMeter({ url, userData, onOpen, menuItems }) {
     place();
   });
   ipcMain.on("meter:open", () => onOpen());
+  ipcMain.on("meter:open-session", (_event, item) => {
+    if (!item || typeof item !== "object") return;
+    if (item.provider === "antigravity" && typeof item.id === "string" && /^[a-zA-Z0-9_-]+$/.test(item.id)) {
+      shell.openExternal(`antigravity://conversation/${encodeURIComponent(item.id)}`).catch(() => {});
+      if (process.platform === "win32") focusWindowsProcess("Antigravity");
+    } else if (item.provider === "claude") {
+      if (process.platform === "win32") focusWindowsProcess("claude");
+      else shell.openExternal("https://claude.ai").catch(() => {});
+    }
+  });
   ipcMain.on("meter:menu", () => showMenu());
   ipcMain.on("meter:hide", () => setVisible(false));
 
@@ -166,4 +177,14 @@ export function createMeter({ url, userData, onOpen, menuItems }) {
     setVisible,
     destroy: () => win?.destroy(),
   };
+}
+
+/** Brings the first visible window of `processName` to the foreground on Windows. */
+function focusWindowsProcess(processName) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(processName)) return;
+  const script = `
+Add-Type -Name WinFocus -Namespace Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);'
+$p = Get-Process -Name '${processName}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if ($p) { [Native.WinFocus]::ShowWindow($p.MainWindowHandle, 9) | Out-Null; [Native.WinFocus]::SetForegroundWindow($p.MainWindowHandle) | Out-Null }`;
+  execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true }, () => {});
 }

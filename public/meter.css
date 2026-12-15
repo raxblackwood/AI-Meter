@@ -69,7 +69,8 @@ p { margin: 0; }
 .card {
   position: absolute;
   right: 48px;
-  max-width: 320px;
+  width: max-content;
+  max-width: 316px;
   padding: 8px 12px;
   display: grid;
   gap: 2px;
@@ -77,8 +78,16 @@ p { margin: 0; }
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-  pointer-events: none;
   white-space: nowrap;
+}
+/* Invisible hover bridge across the gap between the pill and card so pointer transitions stay open. */
+.card::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -12px;
+  width: 12px;
 }
 .card[hidden] { display: none; }
 .card-name { font-size: 13px; font-weight: 600; }
@@ -88,6 +97,77 @@ p { margin: 0; }
 .card-line.key-week { --key: var(--week); }
 .card-line.key-none::before { display: none; }
 
+.card-sessions {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 2px;
+}
+.card-sessions-head {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.03em;
+  margin-bottom: 2px;
+}
+.card-session {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+.card-session:hover, .card-session:focus-visible { background: rgba(255, 255, 255, 0.09); outline: none; }
+.session-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dot-running { background: #34d399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.7); }
+.dot-idle { background: rgba(255, 255, 255, 0.28); }
+.card-session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+.card-session-detail {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ring-svg { transition: none; }
 }
+
+/* Close: tucked at the bottom of the pill below the rings, clearly visible. */
+.close {
+  width: 22px;
+  height: 18px;
+  margin-top: 2px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font: 600 14px/1 var(--font);
+  color: var(--text-2);
+  opacity: 0.85;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.close:hover, .close:focus-visible { opacity: 1; color: var(--text); background: rgba(255, 255, 255, 0.1); }
+.close:focus-visible { outline: 2px solid var(--session); outline-offset: 1px; }
